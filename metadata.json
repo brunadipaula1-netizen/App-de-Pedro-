@@ -1,0 +1,6 @@
+{
+  "name": "Planta SOS",
+  "description": "Diagnóstico botânico inteligente por foto ou sintomas: identifique a espécie, descubra a idade aproximada, receba tratamentos naturais e gerencie lembretes de rega no seu jardim.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

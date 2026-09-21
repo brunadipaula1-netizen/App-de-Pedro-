@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --color-forest: #1F4D3A;
+    --color-natural: #6B8F6B;
+    --color-terracotta: #C45A3C;
+    --color-offwhite: #F8F5EE;
+  }
+
+  body {
+    font-family: 'Montserrat', sans-serif;
+    background-color: #F8F5EE;
+    color: #1F4D3A;
+  }
+
+  h1, h2, h3, .font-serif {
+    font-family: 'Lora', serif;
+  }
+
+  .font-sans {
+    font-family: 'Montserrat', sans-serif;
+  }
+}
