@@ -5,6 +5,7 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import Stripe from 'stripe';
 import { SAMPLE_DIAGNOSES } from './src/data/sampleDiagnoses';
+import { emailRouter } from './emailVerification';
 
 dotenv.config();
 
@@ -13,6 +14,9 @@ const PORT = 3000;
 
 // Allow large payloads for high-resolution plant photos
 app.use(express.json({ limit: '35mb' }));
+
+// E-mail validation + confirmation code (Resend)
+app.use('/api/email', emailRouter);
 
 // Lazy initializer for Gemini client
 let aiClient: GoogleGenAI | null = null;

@@ -34,6 +34,81 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [forgotSent, setForgotSent] = useState(false);
 
+  // E-mail verification state
+  const [isChecking, setIsChecking] = useState(false);
+  const [suggestion, setSuggestion] = useState<string | null>(null);
+  const [awaitingCode, setAwaitingCode] = useState(false);
+  const [verifiedEmail, setVerifiedEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [info, setInfo] = useState<string | null>(null);
+
+  const finishLogin = (cleanEmail: string) => {
+    const displayName = isSignUp && name.trim() ? name.trim() : cleanEmail.split('@')[0];
+
+    const profile: UserProfile = {
+      name: displayName,
+      email: cleanEmail,
+      registeredAt: new Date().toLocaleDateString('pt-BR'),
+      planStatus: planLabel,
+      isPaidPlan: !planLabel.toLowerCase().includes('grátis') && !planLabel.toLowerCase().includes('trial'),
+    };
+
+    onLoginSuccess(profile);
+  };
+
+  const postJson = async (url: string, body: unknown) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return res.json().catch(() => ({}));
+  };
+
+  const runEmailCheck = async (targetEmail: string, ignoreSuggestion = false) => {
+    setError(null);
+    setInfo(null);
+    setSuggestion(null);
+    setIsChecking(true);
+    try {
+      if (isSignUp) {
+        // Validate + send confirmation code through Resend
+        const data = await postJson('/api/email/send-code', { email: targetEmail, ignoreSuggestion });
+        if (data.reason === 'typo' && data.suggestion) {
+          setSuggestion(data.suggestion);
+          return;
+        }
+        if (!data.success) {
+          setError(data.message || 'Não foi possível validar este e-mail.');
+          return;
+        }
+        if (data.verificationRequired) {
+          setVerifiedEmail(data.email);
+          setAwaitingCode(true);
+          setCode('');
+          setInfo(`Enviamos um código de 6 dígitos para ${data.email}. Confira também a caixa de spam.`);
+          return;
+        }
+        finishLogin(data.email);
+      } else {
+        const data = await postJson('/api/email/validate', { email: targetEmail, ignoreSuggestion });
+        if (data.reason === 'typo' && data.suggestion) {
+          setSuggestion(data.suggestion);
+          return;
+        }
+        if (!data.valid) {
+          setError(data.message || 'Por favor, digite um e-mail válido.');
+          return;
+        }
+        finishLogin(data.email);
+      }
+    } catch {
+      setError('Erro de conexão ao validar o e-mail. Tente novamente.');
+    } finally {
+      setIsChecking(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -54,17 +129,46 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
       return;
     }
 
-    const displayName = isSignUp && name.trim() ? name.trim() : cleanEmail.split('@')[0];
+    runEmailCheck(cleanEmail);
+  };
 
-    const profile: UserProfile = {
-      name: displayName,
-      email: cleanEmail,
-      registeredAt: new Date().toLocaleDateString('pt-BR'),
-      planStatus: planLabel,
-      isPaidPlan: !planLabel.toLowerCase().includes('grátis') && !planLabel.toLowerCase().includes('trial'),
-    };
+  const acceptSuggestion = () => {
+    if (!suggestion) return;
+    setEmail(suggestion);
+    runEmailCheck(suggestion);
+  };
 
-    onLoginSuccess(profile);
+  const rejectSuggestion = () => {
+    runEmailCheck(email.trim(), true);
+  };
+
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (code.replace(/\D/g, '').length !== 6) {
+      setError('Digite o código de 6 dígitos enviado para o seu e-mail.');
+      return;
+    }
+    setIsChecking(true);
+    try {
+      const data = await postJson('/api/email/verify-code', { email: verifiedEmail, code });
+      if (!data.verified) {
+        setError(data.message || 'Código incorreto.');
+        return;
+      }
+      finishLogin(verifiedEmail);
+    } catch {
+      setError('Erro de conexão ao verificar o código. Tente novamente.');
+    } finally {
+      setIsChecking(false);
+    }
+  };
+
+  const cancelCodeStep = () => {
+    setAwaitingCode(false);
+    setCode('');
+    setInfo(null);
+    setError(null);
   };
 
   const handleGoogleLogin = () => {
@@ -150,6 +254,39 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
             </div>
           )}
 
+          {info && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-center space-x-1.5">
+              <Mail className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{info}</span>
+            </div>
+          )}
+
+          {suggestion && (
+            <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl space-y-2">
+              <p>
+                Você quis dizer <strong>{suggestion}</strong>?
+              </p>
+              <div className="flex space-x-2">
+                <button
+                  type="button"
+                  onClick={acceptSuggestion}
+                  disabled={isChecking}
+                  className="px-3 py-1.5 rounded-lg bg-[#1F4D3A] text-white font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  Sim, corrigir
+                </button>
+                <button
+                  type="button"
+                  onClick={rejectSuggestion}
+                  disabled={isChecking}
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  Não, está certo
+                </button>
+              </div>
+            </div>
+          )}
+
           {forgotSent && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-center space-x-1.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -157,6 +294,53 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
             </div>
           )}
 
+          {awaitingCode ? (
+            <form onSubmit={handleVerifyCode} className="space-y-3.5">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#1F4D3A] flex items-center space-x-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#6B8F6B]" />
+                  <span>Código de confirmação</span>
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  placeholder="000000"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="w-full bg-[#FAF7F0] border border-[#E8DFC9] rounded-xl px-3.5 py-2.5 text-center text-lg tracking-[0.5em] font-mono text-[#1F4D3A] focus:outline-none focus:ring-2 focus:ring-[#1F4D3A] focus:bg-white transition-all shadow-2xs"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isChecking}
+                className="w-full py-3 px-4 rounded-xl bg-[#1F4D3A] hover:bg-[#183d2e] text-white font-bold text-xs sm:text-sm shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-60"
+              >
+                <span>{isChecking ? 'Verificando...' : 'Confirmar e-mail e entrar'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <div className="flex items-center justify-between text-[11px]">
+                <button
+                  type="button"
+                  onClick={cancelCodeStep}
+                  className="text-[#1F4D3A]/70 hover:underline cursor-pointer"
+                >
+                  Corrigir e-mail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runEmailCheck(verifiedEmail, true)}
+                  disabled={isChecking}
+                  className="text-[#C45A3C] font-semibold hover:underline cursor-pointer disabled:opacity-60"
+                >
+                  Reenviar código
+                </button>
+              </div>
+            </form>
+          ) : (
+          <>
           {/* Quick Google Login */}
           <button
             type="button"
@@ -219,7 +403,10 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
                 required
                 placeholder="seuemail@exemplo.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setSuggestion(null);
+                }}
                 className="w-full bg-[#FAF7F0] border border-[#E8DFC9] rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-[#1F4D3A] focus:outline-none focus:ring-2 focus:ring-[#1F4D3A] focus:bg-white transition-all shadow-2xs"
               />
             </div>
@@ -262,12 +449,21 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
             {/* Action Submit Button */}
             <button
               type="submit"
-              className="w-full mt-2 py-3 px-4 rounded-xl bg-[#1F4D3A] hover:bg-[#183d2e] text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer"
+              disabled={isChecking}
+              className="w-full mt-2 py-3 px-4 rounded-xl bg-[#1F4D3A] hover:bg-[#183d2e] text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-60"
             >
-              <span>{isSignUp ? 'Criar Conta e Entrar' : 'Entrar no Planta SOS'}</span>
+              <span>
+                {isChecking
+                  ? 'Verificando e-mail...'
+                  : isSignUp
+                  ? 'Criar Conta e Entrar'
+                  : 'Entrar no Planta SOS'}
+              </span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+          </>
+          )}
 
           {/* Toggle between Login and Quick Signup */}
           <div className="pt-2 text-center border-t border-[#E8DFC9]">
@@ -279,6 +475,8 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
                   onClick={() => {
                     setIsSignUp(false);
                     setError(null);
+                    setSuggestion(null);
+                    cancelCodeStep();
                   }}
                   className="font-bold text-[#C45A3C] hover:underline cursor-pointer"
                 >
@@ -293,6 +491,8 @@ export const SimpleLoginScreen: React.FC<SimpleLoginScreenProps> = ({
                   onClick={() => {
                     setIsSignUp(true);
                     setError(null);
+                    setSuggestion(null);
+                    cancelCodeStep();
                   }}
                   className="font-bold text-[#C45A3C] hover:underline cursor-pointer"
                 >
