@@ -10,13 +10,10 @@ import { requestNotificationPermission, playWateringChime, sendPlantNotification
 import { AlertCircle, Leaf, Sparkles, Heart } from 'lucide-react';
 import { PlantaSosLogo } from './components/PlantaSosLogo';
 import { AppIntroScreen } from './components/AppIntroScreen';
-import { PaywallGate } from './components/PaywallGate';
-import { TrialBanner } from './components/TrialBanner';
+import { AssinaturaGate } from './components/AssinaturaGate';
 import { SimpleLoginScreen } from './components/SimpleLoginScreen';
 
 const STORAGE_KEY = 'plantcare_ai_garden_v1';
-const ACCESS_STATUS_KEY = 'plantcare_ai_access_status_v1';
-const TRIAL_START_KEY = 'plantcare_ai_trial_start_v1';
 const USER_PROFILE_KEY = 'plantcare_ai_user_profile_v1';
 const dayMs = 24 * 60 * 60 * 1000;
 const nowTs = Date.now();
@@ -115,29 +112,13 @@ const INITIAL_GARDEN_DATA: GardenPlant[] = [
 ];
 
 export default function App() {
-  const [currentFlow, setCurrentFlow] = useState<'intro' | 'paywall' | 'login' | 'app'>('intro');
-  const [selectedPlanLabel, setSelectedPlanLabel] = useState<string>('Com 7 Dias Grátis (R$ 0,00 hoje)');
+  const [currentFlow, setCurrentFlow] = useState<'intro' | 'login' | 'app'>('intro');
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
     try {
       const saved = localStorage.getItem(USER_PROFILE_KEY);
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
-    }
-  });
-  const [accessStatus, setAccessStatus] = useState<'trial' | 'paid' | null>(() => {
-    try {
-      return (localStorage.getItem(ACCESS_STATUS_KEY) as any) || null;
-    } catch {
-      return null;
-    }
-  });
-  const [trialStartDate, setTrialStartDate] = useState<number>(() => {
-    try {
-      const stored = localStorage.getItem(TRIAL_START_KEY);
-      return stored ? Number(stored) : Date.now();
-    } catch {
-      return Date.now();
     }
   });
   const [currentTab, setCurrentTab] = useState<'diagnose' | 'garden'>('diagnose');
@@ -299,62 +280,23 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const daysElapsed = Math.floor((Date.now() - trialStartDate) / dayMs);
-  const daysRemaining = Math.max(0, 7 - daysElapsed);
-  const isTrialExpired = accessStatus === 'trial' && daysRemaining <= 0;
-
-  const handlePlanSelection = (method: string) => {
-    setSelectedPlanLabel(method);
-    if (method.includes('Grátis') || method.includes('Trial') || method.includes('7 Dias')) {
-      setAccessStatus('trial');
-      const now = Date.now();
-      setTrialStartDate(now);
-      try {
-        localStorage.setItem(ACCESS_STATUS_KEY, 'trial');
-        localStorage.setItem(TRIAL_START_KEY, String(now));
-      } catch {}
-    } else {
-      setAccessStatus('paid');
-      try {
-        localStorage.setItem(ACCESS_STATUS_KEY, 'paid');
-      } catch {}
-    }
-    // Proceed to simple and short login page
-    setCurrentFlow('login');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
   // Step 1: Everything the app does (AppIntroScreen)
   if (currentFlow === 'intro') {
     return (
       <AppIntroScreen
         onEnterApp={() => {
-          setCurrentFlow('paywall');
+          setCurrentFlow(currentUser ? 'app' : 'login');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-      />
-    );
-  }
-
-  // Step 2: Paywall gate (R$ 14,99 com opção com e sem 7 dias grátis)
-  if (currentFlow === 'paywall' || (currentFlow === 'app' && isTrialExpired)) {
-    return (
-      <PaywallGate
-        onUnlock={handlePlanSelection}
-        onBackToIntro={() => {
-          setCurrentFlow('intro');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        initialPlan="trial"
       />
     );
   }
 
   // Step 3: Simple & short login page
-  if (currentFlow === 'login') {
+  if (currentFlow === 'login' || !currentUser) {
     return (
       <SimpleLoginScreen
-        planLabel={selectedPlanLabel}
+        planLabel={'Assinatura mensal'}
         onLoginSuccess={(profile) => {
           setCurrentUser(profile);
           try {
@@ -364,31 +306,24 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onBackToPlans={() => {
-          setCurrentFlow('paywall');
+          setCurrentFlow('intro');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       />
     );
   }
 
-  return (
-    <div className="min-h-screen flex flex-col bg-[#F8F5EE] text-[#1F4D3A]">
-      {/* Trial Countdown Banner if on free trial */}
-      {accessStatus === 'trial' && (
-        <TrialBanner
-          daysRemaining={daysRemaining}
-          onPayNow={() => {
-            setCurrentFlow('paywall');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onSimulateExpire={() => {
-            setTrialStartDate(Date.now() - 8 * dayMs);
-            setCurrentFlow('paywall');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
-      )}
+  const handleSair = () => {
+    try {
+      localStorage.removeItem(USER_PROFILE_KEY);
+    } catch {}
+    setCurrentUser(null);
+    setCurrentFlow('login');
+  };
 
+  return (
+    <AssinaturaGate email={currentUser.email} onSair={handleSair}>
+    <div className="min-h-screen flex flex-col bg-[#F8F5EE] text-[#1F4D3A]">
       {/* Navigation Header */}
       <Navbar
         currentTab={currentTab}
@@ -402,16 +337,12 @@ export default function App() {
           setCurrentFlow('intro');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onOpenPlan={() => {
-          setCurrentFlow('paywall');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
         onOpenLogin={() => {
           setCurrentFlow('login');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         userName={currentUser?.name}
-        planStatus={accessStatus}
+        planStatus={'paid'}
         hasActiveDiagnosis={Boolean(activeDiagnosis)}
         onResetDiagnosis={handleResetDiagnosis}
       />
@@ -544,16 +475,6 @@ export default function App() {
             <span className="text-[#E8DFC9]">•</span>
             <button
               onClick={() => {
-                setCurrentFlow('paywall');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="inline-flex items-center space-x-1 text-xs text-[#1F4D3A] hover:text-[#C45A3C] font-semibold underline underline-offset-4 cursor-pointer transition-colors"
-            >
-              <span>💳 Plano & Pagamento (R$ 14,99 • 7 Dias Grátis)</span>
-            </button>
-            <span className="text-[#E8DFC9]">•</span>
-            <button
-              onClick={() => {
                 setCurrentFlow('login');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
@@ -565,5 +486,6 @@ export default function App() {
         </div>
       </footer>
     </div>
+    </AssinaturaGate>
   );
 }

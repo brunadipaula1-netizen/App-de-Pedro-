@@ -1,0 +1,580 @@
+Implemente a assinatura mensal pelo Mercado Pago exatamente assim, copiando o código sem alterar nada:
+
+1. Crie o arquivo mercadoPago.ts na raiz do projeto (mesma pasta do server.ts) com o código do ARQUIVO 1 abaixo.
+
+2. Crie o arquivo src/components/AssinaturaGate.tsx com o código do ARQUIVO 2 abaixo.
+
+3. No server.ts: adicione junto dos imports a linha
+import { assinaturaRouter } from './mercadoPago';
+e logo abaixo de app.use(express.json(...)) adicione
+app.use('/api/assinatura', assinaturaRouter);
+Remova da rota /api/payment/config os campos pixKey, pixKeyRaw e pixKeyType.
+
+4. No App.tsx:
+- Remova a tela antiga de planos/pagamento (PaywallGate), o TrialBanner, a TrialExpiredGate e toda a lógica local de teste grátis.
+- Remova de todo o app a chave Pix, o código Pix copia e cola e o botão "Já fiz o Pix".
+- O fluxo passa a ser: apresentação → login/cadastro → app.
+- Envolva todo o app logado com <AssinaturaGate email={currentUser.email} onSair={...}> ... </AssinaturaGate>. O onSair desloga e volta para o login. O app só pode ser usado quando o AssinaturaGate liberar.
+- Remova os botões e links que levavam para a tela antiga de planos.
+
+5. Não altere a verificação de e-mail (emailVerification.ts e /api/email), nem o login/senhas.
+
+ARQUIVO 1 - mercadoPago.ts:
+```ts
+import { Router } from 'express';
+
+// ---------------------------------------------------------------------------
+// Assinatura mensal pelo Mercado Pago (cartão de crédito)
+//
+// Secrets / variáveis de ambiente:
+//   MERCADOPAGO_ACCESS_TOKEN  -> obrigatório (Access Token de produção, APP_USR-...)
+//   PRECO_MENSAL              -> opcional, valor da mensalidade em reais (padrão 15)
+//   DIAS_GRATIS               -> opcional, dias de teste grátis (padrão 7)
+//   APP_URL                   -> endereço do site (o AI Studio já preenche sozinho)
+//
+// Como funciona:
+// - Com teste grátis: a pessoa cadastra o cartão no Mercado Pago hoje e a
+//   primeira cobrança acontece só depois dos dias grátis. Depois, todo mês.
+// - Sem teste: a primeira cobrança acontece na hora. Depois, todo mês.
+// - O acesso só é liberado se a assinatura estiver "authorized" no Mercado Pago
+//   e a última cobrança não estiver recusada. Se o pagamento falhar ou a
+//   assinatura for cancelada/pausada, o app bloqueia.
+// ---------------------------------------------------------------------------
+
+const MP_API = 'https://api.mercadopago.com';
+
+const precoMensal = () => {
+  const valor = Number(String(process.env.PRECO_MENSAL ?? '15').replace(',', '.'));
+  return Number.isFinite(valor) && valor > 0 ? Math.round(valor * 100) / 100 : 15;
+};
+
+const diasGratis = () => {
+  const dias = parseInt(process.env.DIAS_GRATIS ?? '7', 10);
+  return Number.isFinite(dias) && dias >= 0 ? dias : 7;
+};
+
+const formatarPreco = (valor: number) =>
+  valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+async function mp(path: string, init: RequestInit = {}) {
+  const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  if (!token) throw Object.assign(new Error('not_configured'), { status: 503 });
+
+  const res = await fetch(`${MP_API}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(init.headers || {}),
+    },
+  });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error('[Mercado Pago]', init.method || 'GET', path, res.status, JSON.stringify(body));
+    throw Object.assign(new Error(body?.message || `HTTP ${res.status}`), { status: res.status, body });
+  }
+  return body;
+}
+
+const normalizarEmail = (email: unknown) => String(email ?? '').trim().toLowerCase();
+
+// Procura assinaturas anteriores desse e-mail (para não dar teste grátis de novo
+// e para recuperar a assinatura quando a pessoa entra em outro aparelho).
+async function buscarAssinaturas(email: string): Promise<any[]> {
+  try {
+    const data = await mp(
+      `/preapproval/search?external_reference=${encodeURIComponent(email)}&limit=50`,
+    );
+    const lista: any[] = Array.isArray(data?.results) ? data.results : [];
+    return lista.filter((a) => normalizarEmail(a?.external_reference) === email);
+  } catch {
+    return [];
+  }
+}
+
+// Verifica se a última cobrança dessa assinatura foi recusada.
+async function ultimaCobrancaRecusada(preapprovalId: string): Promise<boolean> {
+  try {
+    const data = await mp(
+      `/authorized_payments/search?preapproval_id=${encodeURIComponent(preapprovalId)}&limit=50`,
+    );
+    const lista: any[] = Array.isArray(data?.results) ? data.results : [];
+    const cobradas = lista
+      .filter((p) => p?.status !== 'scheduled')
+      .sort(
+        (a, b) =>
+          new Date(b?.date_created || b?.debit_date || 0).getTime() -
+          new Date(a?.date_created || a?.debit_date || 0).getTime(),
+      );
+    const ultima = cobradas[0];
+    if (!ultima) return false;
+    const statusPagamento = ultima?.payment?.status;
+    return (
+      ultima.status === 'recycling' ||
+      ultima.status === 'cancelled' ||
+      statusPagamento === 'rejected' ||
+      statusPagamento === 'cancelled'
+    );
+  } catch {
+    // Se não der para consultar as cobranças, vale o status da assinatura.
+    return false;
+  }
+}
+
+function avaliarAssinatura(assinatura: any, recusada: boolean) {
+  const status = String(assinatura?.status || '');
+  const ativo = status === 'authorized' && !recusada;
+
+  let mensagem = '';
+  if (status === 'pending') {
+    mensagem = 'Sua assinatura ainda não foi concluída. Finalize o cadastro do cartão no Mercado Pago.';
+  } else if (status === 'paused') {
+    mensagem = 'Sua assinatura está pausada. Reative para continuar usando o app.';
+  } else if (status === 'cancelled') {
+    mensagem = 'Sua assinatura foi cancelada ou o pagamento não foi aprovado. Assine novamente para continuar.';
+  } else if (recusada) {
+    mensagem = 'O pagamento da sua mensalidade foi recusado. Atualize o cartão para continuar usando o app.';
+  }
+
+  return {
+    ativo,
+    status,
+    id: assinatura?.id,
+    proximaCobranca: assinatura?.next_payment_date || null,
+    valor: assinatura?.auto_recurring?.transaction_amount ?? null,
+    mensagem,
+  };
+}
+
+export const assinaturaRouter = Router();
+
+// Preço e configuração para mostrar na tela
+assinaturaRouter.get('/config', (_req, res) => {
+  const preco = precoMensal();
+  res.json({
+    configurado: Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN),
+    preco,
+    precoFormatado: formatarPreco(preco),
+    diasGratis: diasGratis(),
+  });
+});
+
+// Cria a assinatura e devolve o link do Mercado Pago para a pessoa cadastrar o cartão
+assinaturaRouter.post('/criar', async (req, res) => {
+  const email = normalizarEmail(req.body?.email);
+  const querTeste = Boolean(req.body?.testeGratis);
+
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ ok: false, mensagem: 'E-mail inválido.' });
+  }
+  if (!process.env.MERCADOPAGO_ACCESS_TOKEN) {
+    return res.status(503).json({ ok: false, mensagem: 'Pagamento indisponível no momento. Tente mais tarde.' });
+  }
+
+  try {
+    // Teste grátis só para quem nunca teve assinatura com esse e-mail
+    const anteriores = querTeste ? await buscarAssinaturas(email) : [];
+    const jaTeveAssinatura = anteriores.some((a) => a?.status && a.status !== 'pending');
+    const dias = querTeste && !jaTeveAssinatura ? diasGratis() : 0;
+
+    const appUrl = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const inicio = new Date(Date.now() + (dias > 0 ? dias * 86_400_000 : 5 * 60_000));
+    const preco = precoMensal();
+
+    const assinatura = await mp('/preapproval', {
+      method: 'POST',
+      body: JSON.stringify({
+        reason: 'Planta SOS - Assinatura mensal',
+        external_reference: email,
+        payer_email: email,
+        back_url: `${appUrl}/?assinatura=retorno`,
+        status: 'pending',
+        auto_recurring: {
+          frequency: 1,
+          frequency_type: 'months',
+          start_date: inicio.toISOString(),
+          transaction_amount: preco,
+          currency_id: 'BRL',
+        },
+      }),
+    });
+
+    res.json({
+      ok: true,
+      id: assinatura.id,
+      link: assinatura.init_point,
+      diasGratis: dias,
+      testeNegado: querTeste && dias === 0,
+    });
+  } catch (err: any) {
+    res.status(502).json({
+      ok: false,
+      mensagem: 'Não foi possível iniciar a assinatura no Mercado Pago. Tente novamente em instantes.',
+    });
+  }
+});
+
+// Verifica se a assinatura está ativa (chamado ao abrir o app e periodicamente)
+assinaturaRouter.post('/status', async (req, res) => {
+  const email = normalizarEmail(req.body?.email);
+  const id = String(req.body?.id ?? '').trim();
+
+  if (!email) return res.status(400).json({ ativo: false, mensagem: 'E-mail não informado.' });
+  if (!process.env.MERCADOPAGO_ACCESS_TOKEN) {
+    return res.status(503).json({ ativo: false, configurado: false, mensagem: 'Pagamento indisponível no momento.' });
+  }
+
+  try {
+    let assinatura: any = null;
+
+    if (id) {
+      try {
+        assinatura = await mp(`/preapproval/${encodeURIComponent(id)}`);
+      } catch {
+        assinatura = null;
+      }
+      // A assinatura precisa ser deste e-mail
+      if (assinatura && normalizarEmail(assinatura.external_reference) !== email) {
+        assinatura = null;
+      }
+    }
+
+    // Sem id (outro aparelho) ou id inválido: procura pelo e-mail
+    if (!assinatura || assinatura.status !== 'authorized') {
+      const lista = await buscarAssinaturas(email);
+      const autorizada = lista.find((a) => a?.status === 'authorized');
+      if (autorizada) assinatura = autorizada;
+      else if (!assinatura && lista.length) assinatura = lista[0];
+    }
+
+    if (!assinatura) {
+      return res.json({ ativo: false, status: 'none', mensagem: '' });
+    }
+
+    const recusada =
+      assinatura.status === 'authorized' ? await ultimaCobrancaRecusada(String(assinatura.id)) : false;
+
+    res.json(avaliarAssinatura(assinatura, recusada));
+  } catch {
+    res.status(502).json({ ativo: false, erroTemporario: true, mensagem: 'Não foi possível verificar sua assinatura agora.' });
+  }
+});
+```
+
+ARQUIVO 2 - src/components/AssinaturaGate.tsx:
+```tsx
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CreditCard, ShieldCheck, Sparkles, Loader2, AlertTriangle, ExternalLink, LogOut, CheckCircle2 } from 'lucide-react';
+import { PlantaSosLogo } from './PlantaSosLogo';
+
+// ---------------------------------------------------------------------------
+// Protege o app: só mostra o conteúdo (children) se a assinatura do Mercado
+// Pago estiver ativa. Caso contrário, mostra a tela para assinar.
+// ---------------------------------------------------------------------------
+
+const STORAGE_KEY = 'planta_sos_assinatura_v1';
+const RECHECAR_A_CADA_MS = 6 * 60 * 60 * 1000; // 6 horas
+const TOLERANCIA_SEM_INTERNET_MS = 3 * 24 * 60 * 60 * 1000; // 3 dias
+
+interface Salvo {
+  id?: string;
+  email?: string;
+  ultimoOk?: number;
+}
+
+const lerSalvo = (): Salvo => {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  } catch {
+    return {};
+  }
+};
+const gravarSalvo = (dados: Salvo) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...lerSalvo(), ...dados }));
+  } catch {}
+};
+
+interface Config {
+  configurado: boolean;
+  preco: number;
+  precoFormatado: string;
+  diasGratis: number;
+}
+
+interface AssinaturaGateProps {
+  email: string;
+  onSair?: () => void;
+  children: React.ReactNode;
+}
+
+type Fase = 'verificando' | 'ativo' | 'escolher' | 'aguardando';
+
+export const AssinaturaGate: React.FC<AssinaturaGateProps> = ({ email, onSair, children }) => {
+  const [fase, setFase] = useState<Fase>('verificando');
+  const [config, setConfig] = useState<Config | null>(null);
+  const [mensagem, setMensagem] = useState<string>('');
+  const [erro, setErro] = useState<string>('');
+  const [carregando, setCarregando] = useState(false);
+  const [linkPendente, setLinkPendente] = useState<string>('');
+  const ultimaChecagem = useRef(0);
+
+  const verificar = useCallback(
+    async (silencioso = false) => {
+      ultimaChecagem.current = Date.now();
+      if (!silencioso) setFase((f) => (f === 'ativo' ? f : 'verificando'));
+      const salvo = lerSalvo();
+      const id = salvo.email === email.toLowerCase() ? salvo.id : undefined;
+
+      try {
+        const res = await fetch('/api/assinatura/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, id }),
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (data.ativo) {
+          gravarSalvo({ id: data.id, email: email.toLowerCase(), ultimoOk: Date.now() });
+          setMensagem('');
+          setFase('ativo');
+          return true;
+        }
+
+        if (data.erroTemporario && salvo.ultimoOk && Date.now() - salvo.ultimoOk < TOLERANCIA_SEM_INTERNET_MS) {
+          setFase('ativo');
+          return false;
+        }
+
+        setMensagem(data.mensagem || '');
+        setFase((f) => (f === 'aguardando' ? f : 'escolher'));
+        return false;
+      } catch {
+        // Sem internet: deixa usar por alguns dias se a última checagem foi ok
+        if (salvo.ultimoOk && Date.now() - salvo.ultimoOk < TOLERANCIA_SEM_INTERNET_MS) {
+          setFase('ativo');
+        } else {
+          setMensagem('Não foi possível verificar sua assinatura. Confira sua internet e tente novamente.');
+          setFase((f) => (f === 'aguardando' ? f : 'escolher'));
+        }
+        return false;
+      }
+    },
+    [email],
+  );
+
+  // Carrega preço e verifica ao abrir
+  useEffect(() => {
+    fetch('/api/assinatura/config')
+      .then((r) => r.json())
+      .then(setConfig)
+      .catch(() => {});
+
+    // Voltando do Mercado Pago: ?assinatura=retorno&preapproval_id=...
+    const params = new URLSearchParams(window.location.search);
+    const idRetorno = params.get('preapproval_id');
+    if (idRetorno) gravarSalvo({ id: idRetorno, email: email.toLowerCase() });
+    if (params.has('assinatura') || idRetorno) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    verificar();
+  }, [verificar, email]);
+
+  // Revalida de tempos em tempos e quando a pessoa volta para a aba
+  useEffect(() => {
+    const intervalo = setInterval(() => verificar(true), RECHECAR_A_CADA_MS);
+    const aoFocar = () => {
+      const espera = fase === 'aguardando' ? 3_000 : RECHECAR_A_CADA_MS;
+      if (Date.now() - ultimaChecagem.current > espera) verificar(true);
+    };
+    window.addEventListener('focus', aoFocar);
+    return () => {
+      clearInterval(intervalo);
+      window.removeEventListener('focus', aoFocar);
+    };
+  }, [verificar, fase]);
+
+  // Enquanto aguarda o Mercado Pago, verifica a cada 5 segundos (por até 15 min)
+  useEffect(() => {
+    if (fase !== 'aguardando') return;
+    const inicio = Date.now();
+    const t = setInterval(() => {
+      if (Date.now() - inicio > 15 * 60 * 1000) return clearInterval(t);
+      verificar(true);
+    }, 5_000);
+    return () => clearInterval(t);
+  }, [fase, verificar]);
+
+  const assinar = async (testeGratis: boolean) => {
+    setErro('');
+    setCarregando(true);
+    try {
+      const res = await fetch('/api/assinatura/criar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, testeGratis }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok || !data.link) {
+        setErro(data.mensagem || 'Não foi possível abrir o pagamento. Tente novamente.');
+        return;
+      }
+      gravarSalvo({ id: data.id, email: email.toLowerCase() });
+      setLinkPendente(data.link);
+      if (data.testeNegado) {
+        setMensagem('Este e-mail já usou o teste grátis. A cobrança será feita ao concluir a assinatura.');
+      } else {
+        setMensagem('');
+      }
+      setFase('aguardando');
+      const aba = window.open(data.link, '_blank');
+      if (!aba) window.location.href = data.link;
+    } catch {
+      setErro('Erro de conexão. Tente novamente.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  if (fase === 'ativo') return <>{children}</>;
+
+  const preco = config?.precoFormatado || 'R$ 15,00';
+  const dias = config?.diasGratis ?? 7;
+
+  return (
+    <div className="min-h-screen bg-[#F8F5EE] text-[#1F4D3A] flex flex-col justify-center py-8 px-4">
+      <div className="max-w-md w-full mx-auto space-y-5">
+        <div className="text-center space-y-2">
+          <div className="flex justify-center">
+            <PlantaSosLogo size={48} variant="vertical" showTagline={false} />
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-serif font-bold">
+            {fase === 'aguardando' ? 'Conclua sua assinatura' : 'Ative sua assinatura'}
+          </h1>
+          <p className="text-xs sm:text-sm text-[#1F4D3A]/75">
+            Conta: <strong>{email}</strong>
+          </p>
+        </div>
+
+        {fase === 'verificando' && (
+          <div className="bg-white rounded-3xl border border-[#E8DFC9] p-8 flex flex-col items-center space-y-3 shadow-sm">
+            <Loader2 className="w-7 h-7 animate-spin text-[#6B8F6B]" />
+            <p className="text-sm">Verificando sua assinatura...</p>
+          </div>
+        )}
+
+        {(mensagem || erro) && fase !== 'verificando' && (
+          <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl flex items-start space-x-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{erro || mensagem}</span>
+          </div>
+        )}
+
+        {config && !config.configurado && fase === 'escolher' && (
+          <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl">
+            Pagamento indisponível no momento. Tente novamente mais tarde.
+          </div>
+        )}
+
+        {fase === 'escolher' && (
+          <div className="bg-white rounded-3xl border border-[#E8DFC9] p-6 space-y-4 shadow-sm">
+            {dias > 0 && (
+              <button
+                type="button"
+                onClick={() => assinar(true)}
+                disabled={carregando}
+                className="w-full text-left p-4 rounded-2xl border-2 border-[#1F4D3A] bg-emerald-50/60 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <div className="flex items-center space-x-2 font-bold text-sm">
+                  <Sparkles className="w-4 h-4 text-[#C45A3C]" />
+                  <span>{dias} dias grátis</span>
+                </div>
+                <p className="text-xs mt-1 text-[#1F4D3A]/80">
+                  Cadastre seu cartão hoje e não pague nada agora. A primeira cobrança de <strong>{preco}</strong> é
+                  feita no {dias + 1}º dia e depois todo mês. Cancele quando quiser.
+                </p>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => assinar(false)}
+              disabled={carregando}
+              className="w-full text-left p-4 rounded-2xl border border-[#E8DFC9] hover:bg-[#FAF7F0] transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <div className="flex items-center space-x-2 font-bold text-sm">
+                <CreditCard className="w-4 h-4 text-[#6B8F6B]" />
+                <span>Assinar agora • {preco}/mês</span>
+              </div>
+              <p className="text-xs mt-1 text-[#1F4D3A]/80">Acesso liberado assim que o pagamento for aprovado.</p>
+            </button>
+
+            {carregando && (
+              <p className="text-xs text-center flex items-center justify-center space-x-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Abrindo o Mercado Pago...</span>
+              </p>
+            )}
+          </div>
+        )}
+
+        {fase === 'aguardando' && (
+          <div className="bg-white rounded-3xl border border-[#E8DFC9] p-6 space-y-4 shadow-sm text-sm">
+            <p>
+              Abrimos o <strong>Mercado Pago</strong> em outra aba. Cadastre seu cartão por lá e volte para esta tela. O
+              acesso é liberado automaticamente assim que a assinatura for confirmada.
+            </p>
+            <div className="flex items-center space-x-2 text-xs text-[#1F4D3A]/70">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Aguardando confirmação...</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => verificar()}
+              className="w-full py-3 rounded-xl bg-[#1F4D3A] hover:bg-[#183d2e] text-white font-bold text-sm flex items-center justify-center space-x-2 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Já assinei, verificar agora</span>
+            </button>
+            {linkPendente && (
+              <a
+                href={linkPendente}
+                target="_blank"
+                rel="noreferrer"
+                className="w-full py-2.5 rounded-xl border border-[#E8DFC9] text-xs font-semibold flex items-center justify-center space-x-1.5 hover:bg-[#FAF7F0]"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Abrir o Mercado Pago de novo</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFase('escolher');
+                setMensagem('');
+              }}
+              className="w-full text-xs text-[#1F4D3A]/70 hover:underline cursor-pointer"
+            >
+              Voltar para as opções
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between text-[11px] text-[#1F4D3A]/60">
+          <span className="flex items-center space-x-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#6B8F6B]" />
+            <span>Pagamento seguro pelo Mercado Pago</span>
+          </span>
+          {onSair && (
+            <button type="button" onClick={onSair} className="flex items-center space-x-1 hover:underline cursor-pointer">
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Trocar de conta</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+```

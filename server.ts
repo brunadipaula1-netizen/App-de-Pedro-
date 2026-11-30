@@ -6,6 +6,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import Stripe from 'stripe';
 import { SAMPLE_DIAGNOSES } from './src/data/sampleDiagnoses';
 import { emailRouter } from './emailVerification';
+import { assinaturaRouter } from './mercadoPago';
 
 dotenv.config();
 
@@ -17,6 +18,9 @@ app.use(express.json({ limit: '35mb' }));
 
 // E-mail validation + confirmation code (Resend)
 app.use('/api/email', emailRouter);
+
+// Assinatura mensal (Mercado Pago)
+app.use('/api/assinatura', assinaturaRouter);
 
 // Lazy initializer for Gemini client
 let aiClient: GoogleGenAI | null = null;
@@ -58,9 +62,6 @@ app.get('/api/payment/config', (req, res) => {
     currency: 'BRL',
     formattedPrice: 'R$ 14,99',
     trialDays: 7,
-    pixKey: '138.379.654-99',
-    pixKeyRaw: '13837965499',
-    pixKeyType: 'CPF',
     hasStripeKey: Boolean(process.env.STRIPE_SECRET_KEY),
   });
 });
