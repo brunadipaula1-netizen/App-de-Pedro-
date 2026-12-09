@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>J.A.R.V.I.S.</title>
-<meta name="claude:search" content="J.A.R.V.I.S. em português: assistente de voz com interface holográfica estilo Homem de Ferro. Um reator em anel brilhante no centro, painel de informações e transcrição. Você fala ou digita, ele responde de forma curta e fala em voz alta, e pode mudar as cores e o visual do reator por comando.">
+<meta name="claude:search" content="J.A.R.V.I.S. em português: assistente de voz com interface holográfica estilo Homem de Ferro. Um reator em anel brilhante no centro, painel de informações e transcrição. Você só fala, ele responde de forma curta e fala em voz alta, e pode mudar as cores e o visual do reator por comando.">
 <style>
 :root{--c:#00e5ff;--bg:#02060c}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -19,7 +19,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;z-index:0}
 #tr{position:relative;z-index:2;padding:0 16px 6px;font-size:14px;line-height:1.4;min-height:64px;max-height:22vh;overflow:auto;color:#d7f6ff;text-shadow:0 0 8px #000}
 #tr .u{opacity:.55}
 #st{position:relative;z-index:2;text-align:center;font-size:11px;letter-spacing:.25em;padding:2px;min-height:16px}
-#bt{position:relative;z-index:2;display:flex;gap:8px;padding:6px 12px 12px}
+#bt{position:relative;z-index:2;display:flex;padding:6px 12px 14px}#bt button{flex:1;height:56px;font-size:14px}
 input{flex:1;padding:12px;border:1px solid color-mix(in srgb,var(--c) 50%,transparent);background:#02080ecc;color:#d7f6ff;font:16px ui-monospace,Menlo,monospace;border-radius:10px}
 button{padding:0 16px;border:1px solid var(--c);background:color-mix(in srgb,var(--c) 15%,#000);color:var(--c);font:600 13px ui-monospace,Menlo,monospace;letter-spacing:.12em;border-radius:10px}
 #boot{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
@@ -38,7 +38,7 @@ button{padding:0 16px;border:1px solid var(--c);background:color-mix(in srgb,var
 <div id="sp"></div>
 <div id="tr"></div>
 <div id="st"></div>
-<div id="bt"><input id="t" placeholder="Digite ou toque em FALAR" autocomplete="off"><button id="mic">FALAR</button><button id="go">ENVIAR</button></div>
+<div id="bt"><button id="mic">TOQUE PARA FALAR</button></div>
 <div id="boot"><h1>J.A.R.V.I.S.</h1><button id="init">INICIALIZAR</button><small>Toque para iniciar. Permita o microfone quando o aparelho pedir.</small></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -139,22 +139,25 @@ async function ask(text){
   }catch(e){if(!ctl.signal.aborted)out.textContent=e&&e.code==='not_granted'?'Permita o Claude nesta página para eu responder.':'Infelizmente não consegui responder agora.'}
   busy=false;if(S.fase==='thinking')fase('idle');
 }
-$('go').onclick=()=>{const v=$('t').value;$('t').value='';ask(v)};
-$('t').onkeydown=e=>{if(e.key==='Enter')$('go').click()};
+let silT=null,auto=true;
+function enviar(){clearTimeout(silT);if(!dict)return;dict.stop().then(()=>{const v=heard.trim();heard='';if(v)ask(v);else fase('idle')}).catch(()=>fase('idle'))}
+function ouvir(manual){
+  if(!dict||busy||S.fase==='listening')return;
+  heard='';dict.start().catch(e=>{if(e&&e.code==='not_granted'){auto=false;say('','Microfone negado. Libere o microfone nas configurações do Safari.')}else if(manual)say('','Não consegui ouvir. Toque de novo.');$('mic').textContent='TOQUE PARA FALAR'});
+}
 $('mic').onclick=()=>{
-  if(!dict){say('','Receio que a entrada por voz não esteja disponível aqui. Digite abaixo.');return}
-  if(S.fase==='listening'){dict.stop().then(()=>{const v=heard.trim();heard='';if(v)ask(v);else fase('idle')}).catch(()=>fase('idle'));return}
-  if(tts)tts.stop();if(ctl)ctl.abort();heard='';
-  dict.start().catch(e=>say('',e&&e.code==='not_granted'?'Microfone negado. Digite abaixo.':'Não consegui ouvir.'));
+  if(!dict){say('','Receio que a voz de entrada não esteja disponível neste navegador.');return}
+  if(S.fase==='listening'){enviar();return}
+  if(tts)tts.stop();if(ctl){ctl.abort();busy=false}auto=true;ouvir(true);
 };
-$('init').onclick=()=>{$('boot').style.display='none';if(tts)tts.speak('Sistemas online. Às suas ordens.',{language:'pt-BR'}).catch(()=>{});say('','Sistemas online. Às suas ordens.')};
+$('init').onclick=()=>{$('boot').style.display='none';say('','Sistemas online. Às suas ordens.');if(tts)tts.speak('Sistemas online. Às suas ordens.',{language:'pt-BR'}).catch(()=>{});else ouvir(true)};
 (async()=>{
   try{sample=await claude.use('sample')}catch{}
   try{tts=await claude.use('tts')}catch{}
   try{dict=await claude.use('dictation')}catch{}
-  if(tts)tts.onState(({state})=>{if(state==='speaking')fase('speaking');else if(S.fase==='speaking')fase('idle')});
-  if(dict){dict.onPartial(({text})=>{stEl.textContent='OUVINDO · '+(heard+text).slice(-40)});dict.onFinal(({text})=>{heard+=text+' '});dict.onState(({state})=>{if(state==='listening'){fase('listening');$('mic').textContent='ENVIAR'}else{$('mic').textContent='FALAR';if(S.fase==='listening'&&!busy)fase('idle')}})}
-  else $('mic').style.display='none';
+  if(tts)tts.onState(({state})=>{if(state==='speaking')fase('speaking');else if(S.fase==='speaking'){fase('idle');if(auto)setTimeout(()=>ouvir(false),350)}});
+  if(dict){dict.onPartial(({text})=>{stEl.textContent='OUVINDO · '+(heard+text).slice(-40)});dict.onFinal(({text})=>{heard+=text+' ';clearTimeout(silT);silT=setTimeout(enviar,1300)});dict.onState(({state})=>{if(state==='listening'){fase('listening');$('mic').textContent='OUVINDO... TOQUE PARA ENVIAR'}else{$('mic').textContent='TOQUE PARA FALAR';if(S.fase==='listening'&&!busy)fase('idle')}})}
+  else say('','Receio que a voz de entrada não esteja disponível neste navegador.');
 })();
 </script>
 </body>
