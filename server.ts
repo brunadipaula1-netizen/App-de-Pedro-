@@ -701,6 +701,45 @@ Forneça o diagnóstico completo com identificação da espécie, identificaçã
   }
 });
 
+
+// Assistente de voz (PT-BR): resposta em streaming para falar sem atraso
+const ASSISTENTE_PROMPT =
+  'Você é o assistente pessoal do usuário, falando por voz em português do Brasil. ' +
+  'NUNCA faça abertura, saudação ou apresentação ("claro", "olá", "certo"): comece direto pela resposta. ' +
+  'Responda tudo que for perguntado, de forma natural, curta e falada, sem markdown, listas, emojis ou símbolos. ' +
+  'Se o assunto for Pix ou dinheiro, nunca finja que executou algo: apenas repita valor e destinatário e peça confirmação.';
+
+app.post('/api/assistente', async (req, res) => {
+  const ai = getAIClient();
+  if (!ai) {
+    return res.status(503).type('text/plain').send('Falta configurar a GEMINI_API_KEY no servidor.');
+  }
+  const history = Array.isArray(req.body?.messages) ? req.body.messages.slice(-20) : [];
+  const contents = history
+    .filter((m: any) => m && typeof m.text === 'string' && m.text.trim())
+    .map((m: any) => ({ role: m.role === 'model' ? 'model' : 'user', parts: [{ text: m.text }] }));
+  if (!contents.length) return res.status(400).type('text/plain').send('Mensagem vazia.');
+
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Accel-Buffering', 'no');
+  try {
+    const stream = await ai.models.generateContentStream({
+      model: 'gemini-2.5-flash',
+      contents,
+      config: { systemInstruction: ASSISTENTE_PROMPT, temperature: 0.7, thinkingConfig: { thinkingBudget: 0 } },
+    });
+    for await (const chunk of stream) {
+      if (chunk.text) res.write(chunk.text);
+    }
+    res.end();
+  } catch (error: any) {
+    console.error('Erro em /api/assistente:', error);
+    if (!res.headersSent) res.status(500);
+    res.end('Não consegui responder agora.');
+  }
+});
+
 // Vite middleware in development vs Static serving in production
 async function setupViteOrStatic() {
   if (process.env.NODE_ENV !== 'production') {

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Meu Assistente</title>
+<meta name="theme-color" content="#05080f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Assistente">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#05080f;color:#d7f6ff;font-family:-apple-system,system-ui,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:85%;padding:10px 14px;border-radius:16px;line-height:1.4;font-size:16px;white-space:pre-wrap}
+.u{align-self:flex-end;background:#0b3a4d}
+.a{align-self:flex-start;background:#111b2b}
+#orbwrap{display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px}
+#orb{width:104px;height:104px;border-radius:50%;border:2px solid #00e5ff;background:radial-gradient(circle,#00e5ff55,#081e30 70%);color:#00e5ff;font-size:14px;box-shadow:0 0 24px #00e5ff55;transition:.2s}
+#orb.on{animation:p 1s infinite;box-shadow:0 0 44px #00e5ff}
+#orb.talk{border-color:#7dff9a;box-shadow:0 0 44px #7dff9a;color:#7dff9a}
+@keyframes p{50%{transform:scale(1.08)}}
+#st{font-size:13px;opacity:.7;min-height:18px}
+form{display:flex;gap:8px;padding:8px 12px 12px}
+input{flex:1;padding:12px;border-radius:12px;border:1px solid #1d3a4a;background:#0a121d;color:inherit;font-size:16px}
+button.s{padding:0 16px;border-radius:12px;border:0;background:#00e5ff;color:#001018;font-weight:600;font-size:16px}
+</style>
+</head>
+<body>
+<div id="log"></div>
+<div id="orbwrap"><button id="orb" aria-label="Falar">TOQUE</button><div id="st"></div></div>
+<form id="f"><input id="t" placeholder="Ou digite aqui…" autocomplete="off"><button class="s">Enviar</button></form>
+<script>
+const $=id=>document.getElementById(id);
+const log=$('log'),orb=$('orb'),st=$('st');
+let hist=[];try{hist=JSON.parse(localStorage.getItem('hist')||'[]')}catch{}
+let rec=null,listening=false,busy=false,conv=false,voice=null,ctl=null;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+
+function add(role,text){const d=document.createElement('div');d.className='m '+(role==='user'?'u':'a');d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+hist.forEach(m=>add(m.role,m.text));
+function save(){try{localStorage.setItem('hist',JSON.stringify(hist.slice(-30)))}catch{}}
+function status(s){st.textContent=s}
+
+function pickVoice(){const v=speechSynthesis.getVoices().filter(x=>/^pt[-_]BR/i.test(x.lang));
+  voice=v.find(x=>/enhanced|premium|luciana|francisca/i.test(x.name))||v[0]||null}
+speechSynthesis.onvoiceschanged=pickVoice;pickVoice();
+
+let q=[],speaking=false,streamDone=true;
+function speak(txt){const u=new SpeechSynthesisUtterance(txt);u.lang='pt-BR';if(voice)u.voice=voice;u.rate=1.08;
+  u.onend=u.onerror=()=>{speaking=false;next()};speaking=true;orb.classList.add('talk');speechSynthesis.speak(u)}
+function next(){if(q.length){speak(q.shift());return}
+  orb.classList.remove('talk');
+  if(streamDone&&!busy){status('');if(conv)listen()}}
+function enqueue(s){s=s.trim();if(!s)return;q.push(s);if(!speaking)next()}
+function stopSpeech(){q=[];speechSynthesis.cancel();speaking=false;orb.classList.remove('talk')}
+
+async function ask(text){
+  if(busy)return;text=text.trim();if(!text)return;
+  stopSpeech();busy=true;streamDone=false;
+  hist.push({role:'user',text});add('user',text);save();
+  const bub=add('model','…');let full='',buf='';status('pensando…');
+  ctl=new AbortController();
+  try{
+    const r=await fetch('/api/assistente',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:hist}),signal:ctl.signal});
+    if(!r.ok||!r.body)throw new Error(await r.text());
+    const rd=r.body.getReader(),dec=new TextDecoder();bub.textContent='';
+    while(true){const {done,value}=await rd.read();if(done)break;
+      const c=dec.decode(value,{stream:true});full+=c;buf+=c;bub.textContent=full;log.scrollTop=log.scrollHeight;
+      let m;while((m=buf.match(/^([\s\S]*?[.!?…\n])\s/))){enqueue(m[1].replace(/[*_#`]/g,''));buf=buf.slice(m[0].length)}}
+    enqueue(buf.replace(/[*_#`]/g,''));
+  }catch(e){if(e.name!=='AbortError'){full=full||String(e.message||'Falha de conexão.');bub.textContent=full;enqueue(full)}}
+  busy=false;streamDone=true;hist.push({role:'model',text:full});save();status('');
+  if(!speaking&&!q.length)next();
+}
+
+function listen(){
+  if(!SR){status('Voz não suportada aqui. Digite abaixo.');return}
+  if(listening)return;stopSpeech();
+  rec=new SR();rec.lang='pt-BR';rec.interimResults=true;rec.continuous=false;
+  let fin='';
+  rec.onstart=()=>{listening=true;orb.classList.add('on');status('ouvindo…')};
+  rec.onresult=e=>{let t='';for(const r of e.results){t+=r[0].transcript;if(r.isFinal)fin=t}status(t)};
+  rec.onend=()=>{listening=false;orb.classList.remove('on');const t=(fin||st.textContent||'').trim();
+    if(fin){ask(fin)}else if(conv){conv=false;status('')}};
+  rec.onerror=e=>{listening=false;orb.classList.remove('on');if(e.error==='not-allowed'){conv=false;status('Permita o microfone nas Configurações do Safari.')}};
+  try{rec.start()}catch{}
+}
+orb.onclick=()=>{
+  if(listening){conv=false;rec&&rec.stop();return}
+  if(speaking||busy){ctl&&ctl.abort();stopSpeech();busy=false;streamDone=true}
+  speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+  conv=true;listen();
+};
+$('f').onsubmit=e=>{e.preventDefault();const v=$('t').value;$('t').value='';conv=false;ask(v)};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
