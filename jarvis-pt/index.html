@@ -19,7 +19,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;z-index:0}
 #tr{position:relative;z-index:2;padding:0 16px 6px;font-size:14px;line-height:1.4;min-height:64px;max-height:22vh;overflow:auto;color:#d7f6ff;text-shadow:0 0 8px #000}
 #tr .u{opacity:.55}
 #st{position:relative;z-index:2;text-align:center;font-size:11px;letter-spacing:.25em;padding:2px;min-height:16px}
-#bt{position:relative;z-index:2;display:flex;padding:6px 12px 14px}#bt button{flex:1;height:56px;font-size:14px}
+#bt{position:relative;z-index:2;display:flex;padding:6px 12px 14px}#bt{gap:8px}#bt button{flex:1;height:56px;font-size:14px}#bt #go{flex:0 0 auto}
 input{flex:1;padding:12px;border:1px solid color-mix(in srgb,var(--c) 50%,transparent);background:#02080ecc;color:#d7f6ff;font:16px ui-monospace,Menlo,monospace;border-radius:10px}
 button{padding:0 16px;border:1px solid var(--c);background:color-mix(in srgb,var(--c) 15%,#000);color:var(--c);font:600 13px ui-monospace,Menlo,monospace;letter-spacing:.12em;border-radius:10px}
 #boot{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
@@ -38,7 +38,7 @@ button{padding:0 16px;border:1px solid var(--c);background:color-mix(in srgb,var
 <div id="sp"></div>
 <div id="tr"></div>
 <div id="st"></div>
-<div id="bt"><button id="mic">TOQUE PARA FALAR</button></div>
+<div id="bt"><input id="t" placeholder="Toque aqui e use o microfone do teclado" autocomplete="off" style="display:none"><button id="mic">TOQUE PARA FALAR</button><button id="go" style="display:none">ENVIAR</button></div>
 <div id="boot"><h1>J.A.R.V.I.S.</h1><button id="init">INICIALIZAR</button><small>Toque para iniciar. Permita o microfone quando o aparelho pedir.</small></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -145,6 +145,8 @@ function ouvir(manual){
   if(!dict||busy||S.fase==='listening')return;
   heard='';dict.start().catch(e=>{if(e&&e.code==='not_granted'){auto=false;say('','Microfone negado. Libere o microfone nas configurações do Safari.')}else if(manual)say('','Não consegui ouvir. Toque de novo.');$('mic').textContent='TOQUE PARA FALAR'});
 }
+$('go').onclick=()=>{const v=$('t').value;$('t').value='';ask(v)};
+$('t').onkeydown=e=>{if(e.key==='Enter')$('go').click()};
 $('mic').onclick=()=>{
   if(!dict){say('','Receio que a voz de entrada não esteja disponível neste navegador.');return}
   if(S.fase==='listening'){enviar();return}
@@ -157,7 +159,7 @@ $('init').onclick=()=>{$('boot').style.display='none';say('','Sistemas online. �
   try{dict=await claude.use('dictation')}catch{}
   if(tts)tts.onState(({state})=>{if(state==='speaking')fase('speaking');else if(S.fase==='speaking'){fase('idle');if(auto)setTimeout(()=>ouvir(false),350)}});
   if(dict){dict.onPartial(({text})=>{stEl.textContent='OUVINDO · '+(heard+text).slice(-40)});dict.onFinal(({text})=>{heard+=text+' ';clearTimeout(silT);silT=setTimeout(enviar,1300)});dict.onState(({state})=>{if(state==='listening'){fase('listening');$('mic').textContent='OUVINDO... TOQUE PARA ENVIAR'}else{$('mic').textContent='TOQUE PARA FALAR';if(S.fase==='listening'&&!busy)fase('idle')}})}
-  else say('','Receio que a voz de entrada não esteja disponível neste navegador.');
+  else{$('mic').style.display='none';$('t').style.display='block';$('go').style.display='block';say('','A voz de entrada não funciona neste navegador. Toque na caixa abaixo e use o microfone do teclado para ditar.')}
 })();
 </script>
 </body>
