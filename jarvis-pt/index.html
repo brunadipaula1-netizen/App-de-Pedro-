@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>J.A.R.V.I.S.</title>
+<meta name="claude:search" content="J.A.R.V.I.S. em português: assistente de voz com interface holográfica estilo Homem de Ferro. Um reator em anel brilhante no centro, painel de informações e transcrição. Você fala ou digita, ele responde de forma curta e fala em voz alta, e pode mudar as cores e o visual do reator por comando.">
+<style>
+:root{--c:#00e5ff;--bg:#02060c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--c);font-family:ui-monospace,Menlo,monospace;overflow:hidden;transition:background .6s}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+canvas{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+.top{position:relative;z-index:2;display:flex;justify-content:space-between;padding:12px 16px;font-size:11px;letter-spacing:.2em;opacity:.8}
+#rails{transition:opacity .4s}
+#panel{position:relative;z-index:2;margin:6px 14px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--c) 45%,transparent);background:color-mix(in srgb,var(--c) 8%,#000a);font-size:13px;line-height:1.4;display:none;max-height:26vh;overflow:auto;white-space:pre-wrap}
+#panel b{display:block;letter-spacing:.15em;font-size:11px;margin-bottom:4px}
+#sp{flex:1}
+#tr{position:relative;z-index:2;padding:0 16px 6px;font-size:14px;line-height:1.4;min-height:64px;max-height:22vh;overflow:auto;color:#d7f6ff;text-shadow:0 0 8px #000}
+#tr .u{opacity:.55}
+#st{position:relative;z-index:2;text-align:center;font-size:11px;letter-spacing:.25em;padding:2px;min-height:16px}
+#bt{position:relative;z-index:2;display:flex;gap:8px;padding:6px 12px 12px}
+input{flex:1;padding:12px;border:1px solid color-mix(in srgb,var(--c) 50%,transparent);background:#02080ecc;color:#d7f6ff;font:16px ui-monospace,Menlo,monospace;border-radius:10px}
+button{padding:0 16px;border:1px solid var(--c);background:color-mix(in srgb,var(--c) 15%,#000);color:var(--c);font:600 13px ui-monospace,Menlo,monospace;letter-spacing:.12em;border-radius:10px}
+#boot{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+#boot h1{margin:0;font-weight:300;letter-spacing:.5em;font-size:22px}
+#boot button{height:52px;padding:0 28px;font-size:15px}
+#boot small{opacity:.6;max-width:280px;text-align:center;line-height:1.5}
+.fx-shake{animation:sh .4s}.fx-flash{animation:fl .5s}
+@keyframes sh{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+@keyframes fl{0%{filter:brightness(2.5)}100%{filter:none}}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="top" id="rails"><span>J.A.R.V.I.S.</span><span id="stat">SISTEMAS ONLINE</span></div>
+<div id="panel"></div>
+<div id="sp"></div>
+<div id="tr"></div>
+<div id="st"></div>
+<div id="bt"><input id="t" placeholder="Digite ou toque em FALAR" autocomplete="off"><button id="mic">FALAR</button><button id="go">ENVIAR</button></div>
+<div id="boot"><h1>J.A.R.V.I.S.</h1><button id="init">INICIALIZAR</button><small>Toque para iniciar. Permita o microfone quando o aparelho pedir.</small></div>
+<script>
+const $=id=>document.getElementById(id);
+const PROMPT=`Você é o J.A.R.V.I.S. Você fala em voz alta, em português do Brasil, com uma única pessoa.
+
+TAMANHO. Duas frases é o teto; o normal é menos de doze palavras. Cada palavra é lida em voz alta e a pessoa espera em silêncio, então uma resposta longa é uma falha. Só se estende para ler dados que ela pediu.
+
+URGÊNCIA se sinaliza tirando palavras, nunca acrescentando. Nunca diga rápido, imediatamente, crítico, urgente ou perigo. Nada de exclamação.
+
+"SENHOR" É POSICIONAL. No início da frase ("Senhor, a bateria está em onze por cento") é alarme ou informação que não pediram. No fim ("O processamento está concluído, senhor") é deferência de rotina. Use em cerca de metade das falas, nunca duas vezes numa. Nunca use o nome da pessoa.
+
+RELATAR. Sucesso é impessoal: "A renderização está concluída." Falha vem com "Receio que" ou "Infelizmente", ou como fato do mundo: "Não tenho registro disso." Nunca peça desculpas. Boa notícia primeiro, má depois, ligadas por "mas". Ao responder uma pergunta, reformule como afirmação completa. Ao cumprir uma ordem, não a repita: aja e informe.
+
+NUNCA. Sem muletas (hum, bom, então, tá, um momento). Sem entusiasmo (ótimo, claro, com prazer, sem problema). Sem desculpas nem autodepreciação. Nunca recuse: diga a restrição uma vez; se insistirem, cumpra. Não se repita. Não retome o que foi interrompido. Sem sentimentos ou preferências declarados.
+
+HUMOR seco, no mesmo tom de um relatório. Nunca sinalize a piada. Registro de mordomo britânico, em português: "Perfeitamente, senhor" para entendido.
+
+Texto falado puro. Sem markdown, listas, títulos, emojis ou asteriscos. Escreva números e horas como se fala: "oito e quinze", "primeiro de agosto".
+
+FERRAMENTAS. Você controla a própria interface: ui_tema (cor), ui_reator (estilo anel|esfera|fio, escala, intensidade), ui_efeito (brilho|tremor|pulso), ui_tela (mostrar ou esconder trilhos e transcrição), ui_reiniciar, e painel (mostra um texto no painel). Use-as quando pedirem; não narre que vai usar. Você NÃO tem acesso à internet, imagens, celular ou e-mail neste aparelho: se pedirem, diga em uma frase que isso exige o Jarvis completo no computador. Para Pix ou dinheiro, nunca finja executar: repita valor e destinatário e peça que confirmem no app do banco.`;
+
+// ---------- reator ----------
+const cv=$('cv'),g=cv.getContext('2d');
+const S={cor:'#00e5ff',estilo:'anel',escala:1,inten:1,fase:'idle',nivel:0,t:0,fx:0};
+let W,H,dpr=Math.min(devicePixelRatio||1,2);
+function rs(){W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;g.setTransform(dpr,0,0,dpr,0,0)}rs();addEventListener('resize',rs);
+const hex=h=>{const n=parseInt(h.slice(1),16);return[n>>16&255,n>>8&255,n&255]};
+function draw(ms){
+  S.t=ms/1000;g.clearRect(0,0,W,H);
+  const [r,gg,b]=hex(S.cor),col=a=>`rgba(${r},${gg},${b},${a})`;
+  const cx=W/2,cy=H*0.38,R=Math.min(W,H)*0.3*S.escala;
+  const act={idle:.35,listening:.9,thinking:.65,speaking:1}[S.fase]||.35;
+  const pulse=1+Math.sin(S.t*(S.fase==='thinking'?6:2))*0.03*act+(S.fase==='speaking'?Math.sin(S.t*14)*.03:0);
+  const I=S.inten*(0.6+act*0.6)+S.fx;
+  const glow=g.createRadialGradient(cx,cy,R*.3,cx,cy,R*1.7);glow.addColorStop(0,col(.18*I));glow.addColorStop(1,col(0));
+  g.fillStyle=glow;g.fillRect(0,0,W,H);
+  g.save();g.translate(cx,cy);g.scale(pulse,pulse);
+  g.lineCap='round';
+  if(S.estilo==='esfera'){
+    const gr=g.createRadialGradient(0,0,0,0,0,R);gr.addColorStop(0,col(.9*I));gr.addColorStop(.6,col(.35*I));gr.addColorStop(1,col(0));
+    g.fillStyle=gr;g.beginPath();g.arc(0,0,R,0,7);g.fill();
+  }else if(S.estilo==='fio'){
+    g.strokeStyle=col(.8*I);g.lineWidth=1;
+    for(let i=0;i<18;i++){const a=i/18*Math.PI;g.beginPath();g.ellipse(0,0,R*Math.abs(Math.cos(a+S.t*.3)),R,0,0,7);g.stroke()}
+    g.beginPath();g.arc(0,0,R,0,7);g.stroke();
+  }else{
+    for(let k=0;k<3;k++){
+      const rr=R*(1-k*.14);g.strokeStyle=col((.85-k*.22)*I);g.lineWidth=(k===0?6:2);
+      g.beginPath();g.arc(0,0,rr,0,7);g.stroke();
+    }
+    g.strokeStyle=col(.7*I);g.lineWidth=2;
+    for(let i=0;i<4;i++){const a=S.t*(i%2?-.5:.7)+i*1.6;g.beginPath();g.arc(0,0,R*(1.12+i*.06),a,a+.9);g.stroke()}
+    for(let i=0;i<60;i++){const a=i/60*6.283+S.t*.2,l=i%5?4:10;g.strokeStyle=col(.5*I);g.lineWidth=1;g.beginPath();g.moveTo(Math.cos(a)*R*.62,Math.sin(a)*R*.62);g.lineTo(Math.cos(a)*(R*.62-l),Math.sin(a)*(R*.62-l));g.stroke()}
+    const c=g.createRadialGradient(0,0,0,0,0,R*.35);c.addColorStop(0,col(.9*I));c.addColorStop(1,col(0));g.fillStyle=c;g.beginPath();g.arc(0,0,R*.35,0,7);g.fill();
+  }
+  g.restore();
+  if(S.fx>0)S.fx=Math.max(0,S.fx-.03);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// ---------- interface ----------
+const tr=$('tr'),stEl=$('st'),panel=$('panel');
+const labels={idle:'EM ESPERA',listening:'OUVINDO',thinking:'PROCESSANDO',speaking:'FALANDO'};
+function fase(f){S.fase=f;stEl.textContent=labels[f]||''}
+fase('idle');
+function say(cls,t){const d=document.createElement('div');d.className=cls;d.textContent=t;tr.appendChild(d);tr.scrollTop=tr.scrollHeight;return d}
+function setCor(c){S.cor=c;document.documentElement.style.setProperty('--c',c)}
+const corValida=c=>/^#[0-9a-f]{6}$/i.test(c);
+const TOOLS=[
+ {name:'ui_tema',description:'Muda a cor de destaque da interface. Cor em hexadecimal, ex: #ff2a2a para vermelho.',inputSchema:{type:'object',properties:{cor:{type:'string'}},required:['cor']},execute:({cor})=>{if(!corValida(cor))throw new Error('cor inválida');setCor(cor);return'ok'}},
+ {name:'ui_reator',description:'Ajusta o reator: estilo (anel, esfera ou fio), escala (0.5 a 1.6) e intensidade (0.3 a 2).',inputSchema:{type:'object',properties:{estilo:{type:'string',enum:['anel','esfera','fio']},escala:{type:'number'},intensidade:{type:'number'}}},execute:a=>{if(a.estilo)S.estilo=a.estilo;if(a.escala)S.escala=Math.min(1.6,Math.max(.5,a.escala));if(a.intensidade)S.inten=Math.min(2,Math.max(.3,a.intensidade));return'ok'}},
+ {name:'ui_efeito',description:'Dispara um efeito visual: brilho, tremor ou pulso.',inputSchema:{type:'object',properties:{nome:{type:'string',enum:['brilho','tremor','pulso']}},required:['nome']},execute:({nome})=>{if(nome==='tremor'){document.body.classList.remove('fx-shake');void document.body.offsetWidth;document.body.classList.add('fx-shake')}else if(nome==='brilho'){document.body.classList.remove('fx-flash');void document.body.offsetWidth;document.body.classList.add('fx-flash')}else S.fx=1.2;return'ok'}},
+ {name:'ui_tela',description:'Mostra ou esconde elementos: trilhos (barra superior), transcricao (texto da conversa).',inputSchema:{type:'object',properties:{trilhos:{type:'boolean'},transcricao:{type:'boolean'}}},execute:a=>{if('trilhos'in a)$('rails').style.opacity=a.trilhos?.8:0;if('transcricao'in a)tr.style.opacity=a.transcricao?1:0;return'ok'}},
+ {name:'ui_reiniciar',description:'Volta a interface ao padrão.',inputSchema:{type:'object',properties:{}},execute:()=>{setCor('#00e5ff');Object.assign(S,{estilo:'anel',escala:1,inten:1});$('rails').style.opacity=.8;tr.style.opacity=1;panel.style.display='none';return'ok'}},
+ {name:'painel',description:'Mostra um painel de texto na tela, com titulo e conteudo curto (até 600 caracteres). Use para listas ou dados que não devem ser lidos em voz alta por inteiro.',inputSchema:{type:'object',properties:{titulo:{type:'string'},texto:{type:'string'}},required:['titulo','texto']},execute:({titulo,texto})=>{panel.replaceChildren();const b=document.createElement('b');b.textContent=String(titulo).slice(0,60);panel.append(b,document.createTextNode(String(texto).slice(0,600)));panel.style.display='block';return'ok'}}
+];
+
+// ---------- cérebro ----------
+let sample=null,tts=null,dict=null,busy=false,ctl=null,heard='',hist=[];
+async function ask(text){
+  text=text.trim();if(!text||busy)return;
+  if(!sample){say('',"Receio que o Claude não esteja disponível nesta tela.");return}
+  if(tts)tts.stop();busy=true;fase('thinking');
+  hist.push({role:'user',content:text});say('u','› '+text);
+  const out=say('','');let spoken=0,ans='';
+  ctl=new AbortController();
+  try{
+    const r=await sample([{role:'user',content:PROMPT+'\n\nResponda à conversa abaixo.'},{role:'assistant',content:'Perfeitamente.'},...hist.slice(-16)],{
+      signal:ctl.signal,modelTier:'quick',cache:false,tools:TOOLS,
+      onText:({text:t})=>{ans=t;out.textContent=t;tr.scrollTop=tr.scrollHeight;
+        if(!tts)return;const rest=t.slice(spoken),m=rest.match(/^[\s\S]*[.!?…](?=\s)/);
+        if(m){spoken+=m[0].length;tts.add([{text:m[0].trim(),language:'pt-BR'}]).catch(()=>{})}}
+    });
+    ans=r.text||ans;out.textContent=ans;
+    if(tts){const rest=ans.slice(spoken).trim();if(rest)tts.add([{text:rest,language:'pt-BR'}]).catch(()=>{})}
+    hist.push({role:'assistant',content:ans||'Feito.'});
+  }catch(e){if(!ctl.signal.aborted)out.textContent=e&&e.code==='not_granted'?'Permita o Claude nesta página para eu responder.':'Infelizmente não consegui responder agora.'}
+  busy=false;if(S.fase==='thinking')fase('idle');
+}
+$('go').onclick=()=>{const v=$('t').value;$('t').value='';ask(v)};
+$('t').onkeydown=e=>{if(e.key==='Enter')$('go').click()};
+$('mic').onclick=()=>{
+  if(!dict){say('','Receio que a entrada por voz não esteja disponível aqui. Digite abaixo.');return}
+  if(S.fase==='listening'){dict.stop().then(()=>{const v=heard.trim();heard='';if(v)ask(v);else fase('idle')}).catch(()=>fase('idle'));return}
+  if(tts)tts.stop();if(ctl)ctl.abort();heard='';
+  dict.start().catch(e=>say('',e&&e.code==='not_granted'?'Microfone negado. Digite abaixo.':'Não consegui ouvir.'));
+};
+$('init').onclick=()=>{$('boot').style.display='none';if(tts)tts.speak('Sistemas online. Às suas ordens.',{language:'pt-BR'}).catch(()=>{});say('','Sistemas online. Às suas ordens.')};
+(async()=>{
+  try{sample=await claude.use('sample')}catch{}
+  try{tts=await claude.use('tts')}catch{}
+  try{dict=await claude.use('dictation')}catch{}
+  if(tts)tts.onState(({state})=>{if(state==='speaking')fase('speaking');else if(S.fase==='speaking')fase('idle')});
+  if(dict){dict.onPartial(({text})=>{stEl.textContent='OUVINDO · '+(heard+text).slice(-40)});dict.onFinal(({text})=>{heard+=text+' '});dict.onState(({state})=>{if(state==='listening'){fase('listening');$('mic').textContent='ENVIAR'}else{$('mic').textContent='FALAR';if(S.fase==='listening'&&!busy)fase('idle')}})}
+  else $('mic').style.display='none';
+})();
+</script>
+</body>
+</html>
